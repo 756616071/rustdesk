@@ -374,7 +374,7 @@ impl Client {
     pub async fn start(
         peer: &str,
         key: &str,
-        _token: &str,
+        token: &str,
         conn_type: ConnType,
         interface: impl Interface,
     ) -> ResultType<(
@@ -390,14 +390,8 @@ impl Client {
         debug_assert!(peer == interface.get_id());
         interface.update_direct(None);
         interface.update_received(false);
-        // 定制客户端：不把登录令牌带进发给 hbbs 的打洞/中继请求。开源 hbbs 不实现 TCP 密钥交换，也不使用
-        // 请求里的令牌；带上令牌时客户端会先等待服务器的密钥交换，开源 hbbs 永远不发，18 秒后报
-        // "Failed to secure tcp: deadline has elapsed"，表现为登录账号后无法连接任何设备，而且令牌会明文发给 hbbs。
-        // Custom client: never put the login token into punch/relay requests to hbbs. OSS hbbs implements no TCP key
-        // exchange and ignores the token; with a token the client first waits for the server's key exchange, which OSS
-        // hbbs never sends, failing after 18 s with "Failed to secure tcp: deadline has elapsed" (no connection works
-        // once logged in), and the token would reach hbbs in the clear.
-        match Self::_start(peer, key, "", conn_type, interface.clone()).await {
+        let token = crate::diy::punch_token(token); // DIY 不把登录令牌发给 hbbs / keep the login token from hbbs
+        match Self::_start(peer, key, token, conn_type, interface.clone()).await {
             Err(err) => {
                 let err_str = err.to_string();
                 if err_str.starts_with("Failed") {

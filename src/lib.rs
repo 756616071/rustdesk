@@ -78,3 +78,5 @@ pub mod privacy_mode;
 pub mod virtual_display_manager;
 
 mod kcp_stream;
+
+mod diy; // DIY 定制改动集中在 src/diy / all customisations live in src/diy
