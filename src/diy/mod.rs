@@ -5,6 +5,13 @@
 
 use std::{collections::HashMap, sync::RwLock};
 
+// 自建自动升级（update.rs）：仅 Windows 安装版，代替官方从 GitHub 升级。
+// Self-hosted automatic updates (update.rs): Windows installs only, replacing the official GitHub updater.
+#[cfg(target_os = "windows")]
+mod update;
+#[cfg(target_os = "windows")]
+pub use update::start as start_auto_update;
+
 use base::config::keys;
 use hbb_common::config;
 
@@ -41,12 +48,36 @@ const DEFAULT_LOCAL_SETTINGS: [(&str, &str); 2] = [
 // Built-in settings that cannot be changed: rdapi serves HTTPS directly on port 21114, so https addresses keep :21114.
 const BUILTIN_SETTINGS: [(&str, &str); 1] = [(keys::OPTION_ALLOW_HTTPS_21114, "Y")];
 
+// 预置固定密码：只在本机从未设置固定密码时生效，用户改过即以本机为准。只含加盐 SHA-256 哈希（"00"+base64）与盐，
+// 由构建脚本从编译机本地文件以环境变量注入，仓库里没有密码也没有哈希；未注入时不预置。
+// Preset permanent password: only applies while the device has never set one; a password set locally wins. Only a
+// salted SHA-256 hash ("00"+base64) and its salt, injected by the build script from a local file on the build machine
+// as environment variables, so the repository holds neither the password nor the hash; nothing is preset without them.
+const PRESET_PASSWORD_HASH: Option<&str> = option_env!("DIY_PRESET_PASSWORD_HASH");
+const PRESET_PASSWORD_SALT: Option<&str> = option_env!("DIY_PRESET_PASSWORD_SALT");
+
 /// 启动时写入定制默认值，由 common::load_custom_client 最先调用。
 /// Write the custom defaults at start-up; called first by common::load_custom_client.
 pub fn apply_settings() {
     insert_all(&config::DEFAULT_SETTINGS, &DEFAULT_SETTINGS);
     insert_all(&config::DEFAULT_LOCAL_SETTINGS, &DEFAULT_LOCAL_SETTINGS);
     insert_all(&config::BUILTIN_SETTINGS, &BUILTIN_SETTINGS);
+    insert_all(
+        &config::HARD_SETTINGS,
+        &preset_password(PRESET_PASSWORD_HASH, PRESET_PASSWORD_SALT),
+    );
+}
+
+/// 预置密码对应的 HARD_SETTINGS 键值；哈希或盐缺一则不预置（纯函数）。
+/// HARD_SETTINGS pairs for the preset password; nothing when the hash or salt is missing (pure).
+fn preset_password(
+    hash: Option<&'static str>,
+    salt: Option<&'static str>,
+) -> Vec<(&'static str, &'static str)> {
+    match (hash, salt) {
+        (Some(h), Some(s)) if h.starts_with("00") && !s.is_empty() => vec![("password", h), ("salt", s)],
+        _ => Vec::new(),
+    }
 }
 
 /// 把一组键值写入某个全局设置表。 / Insert key-value pairs into one global settings table.
@@ -75,6 +106,17 @@ mod tests {
     #[test]
     fn never_sends_login_token_to_hbbs() {
         assert_eq!(punch_token("secret-token"), "");
+    }
+
+    #[test]
+    fn preset_password_needs_hash_and_salt() {
+        assert!(preset_password(None, Some("salt")).is_empty());
+        assert!(preset_password(Some("00abc"), None).is_empty());
+        assert!(preset_password(Some("plaintext"), Some("salt")).is_empty());
+        assert_eq!(
+            preset_password(Some("00abc"), Some("salt")),
+            vec![("password", "00abc"), ("salt", "salt")]
+        );
     }
 
     #[test]
