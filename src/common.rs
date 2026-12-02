@@ -2506,7 +2506,53 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
     ThrottledInterval::new(i)
 }
 
+// 定制客户端：内置自建服务器（ID/中继服务器、公钥、API 地址）。以默认设置写入，用户仍可在“网络”设置中覆盖；
+// custom.txt 若存在会在其后加载并可覆盖这些值。中继服务器留空时客户端自动使用 ID 服务器的 21117 端口。
+// Custom client: built-in self-hosted servers (ID/relay server, public key, API address). They are written as default
+// settings, so users can still override them under Network settings; a custom.txt, if present, is loaded afterwards and
+// may override them. With no relay server set, the client uses port 21117 on the ID server.
+const BUILTIN_RENDEZVOUS_SERVER: &str = "data.108816.xyz";
+const BUILTIN_SERVER_KEY: &str = "bvq2SVcZ9bH7VnXsIiy352iuj1KM2Q48Pr2xef7fOXI=";
+const BUILTIN_API_SERVER: &str = "https://data.108816.xyz:21114";
+
+/// 写入内置服务器默认设置；rdapi 直接在 21114 端口提供 HTTPS，需允许 https 地址保留 :21114。
+/// 另有几项默认值（用户仍可在设置中改）：
+/// - UDP 打洞默认开：自建 hbbs 已打补丁支持，自建服务器下客户端原本强制关闭；
+/// - 被控时去除桌面壁纸默认开：减少画面变化、省带宽，断开后自动恢复；
+/// - 启动时检查更新默认关：官方新版会覆盖定制改动，升级由我们自己编译发布。
+/// Write the built-in server defaults; rdapi serves HTTPS directly on port 21114, so https addresses must keep :21114.
+/// A few more defaults (users can still change them in settings):
+/// - UDP hole punching on: our hbbs is patched to support it, while the client otherwise forces it off for self-hosted
+///   servers;
+/// - remove the wallpaper while being controlled: fewer screen changes and less bandwidth, restored on disconnect;
+/// - check for updates on start off: an official release would replace our changes; we build and ship upgrades ourselves.
+fn apply_builtin_server_settings() {
+    let mut defaults = config::DEFAULT_SETTINGS.write().unwrap();
+    for (key, value) in [
+        (keys::OPTION_CUSTOM_RENDEZVOUS_SERVER, BUILTIN_RENDEZVOUS_SERVER),
+        (keys::OPTION_KEY, BUILTIN_SERVER_KEY),
+        (keys::OPTION_API_SERVER, BUILTIN_API_SERVER),
+        (keys::OPTION_ALLOW_REMOVE_WALLPAPER, "Y"),
+    ] {
+        defaults.insert(key.to_owned(), value.to_owned());
+    }
+    drop(defaults);
+    let mut local_defaults = config::DEFAULT_LOCAL_SETTINGS.write().unwrap();
+    for (key, value) in [
+        (keys::OPTION_ENABLE_UDP_PUNCH, "Y"),
+        (keys::OPTION_ENABLE_CHECK_UPDATE, "N"),
+    ] {
+        local_defaults.insert(key.to_owned(), value.to_owned());
+    }
+    drop(local_defaults);
+    config::BUILTIN_SETTINGS
+        .write()
+        .unwrap()
+        .insert(keys::OPTION_ALLOW_HTTPS_21114.to_owned(), "Y".to_owned());
+}
+
 pub fn load_custom_client() {
+    apply_builtin_server_settings();
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());
